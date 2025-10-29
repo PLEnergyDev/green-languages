@@ -6,7 +6,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::{mem, ptr};
 
-pub const SHM_NAME: &str = "/iterations-state";
+pub const SHM_NAME: &str = "/measurements-state";
 
 #[repr(C)]
 pub struct SharedState {
@@ -14,6 +14,7 @@ pub struct SharedState {
     pub should_start: AtomicBool,
     pub iterations: AtomicUsize,
     pub ready: AtomicBool,
+    pub completed: AtomicBool,
 }
 
 impl Default for SharedState {
@@ -23,6 +24,7 @@ impl Default for SharedState {
             should_start: AtomicBool::new(false),
             iterations: AtomicUsize::new(0),
             ready: AtomicBool::new(false),
+            completed: AtomicBool::new(false),
         }
     }
 }

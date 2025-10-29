@@ -17,8 +17,8 @@ pub fn set_iterations(count: usize) {
         let state = shm.get();
         state.iterations.store(count, Ordering::SeqCst);
         state.should_start.store(false, Ordering::SeqCst);
-        state.measuring.store(false, Ordering::SeqCst);
         state.ready.store(false, Ordering::SeqCst);
+        state.completed.store(false, Ordering::SeqCst);
     }
 }
 
@@ -35,7 +35,7 @@ fn wait_for_flag(flag_check: impl Fn(&crate::share::SharedState) -> bool) {
     if let Some(shm) = SHARED_MEM.lock().unwrap().as_ref() {
         let state = shm.get();
         while !flag_check(state) {
-            std::thread::sleep(Duration::from_micros(100));
+            std::thread::sleep(Duration::from_micros(10));
         }
     }
 }
@@ -44,12 +44,12 @@ pub fn wait_for_ready() {
     wait_for_flag(|state| state.ready.load(Ordering::SeqCst));
 }
 
-pub fn wait_for_measuring() {
-    wait_for_flag(|state| state.measuring.load(Ordering::SeqCst));
-}
-
 pub fn wait_for_complete() {
-    wait_for_flag(|state| !state.measuring.load(Ordering::SeqCst));
+    wait_for_flag(|state| state.completed.load(Ordering::SeqCst));
+    if let Some(shm) = SHARED_MEM.lock().unwrap().as_ref() {
+        let state = shm.get();
+        state.completed.store(false, Ordering::SeqCst);
+    }
 }
 
 pub fn signal_proceed() {
@@ -60,7 +60,7 @@ pub fn signal_proceed() {
     }
 }
 
-pub fn next_iteration() -> i32 {
+pub fn start_measurement() -> i32 {
     let shm = match SharedMemory::open() {
         Ok(s) => s,
         Err(_) => return 0,
@@ -90,16 +90,16 @@ pub fn next_iteration() -> i32 {
         if start.elapsed() > Duration::from_secs(60) {
             return 0;
         }
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::sleep(Duration::from_micros(100));
     }
 
-    state.measuring.store(true, Ordering::SeqCst);
     state.should_start.store(false, Ordering::SeqCst);
     1
 }
 
-pub fn mark_end() {
+pub fn end_measurement() {
     if let Ok(shm) = SharedMemory::open() {
-        shm.get().measuring.store(false, Ordering::SeqCst);
+        let state = shm.get();
+        state.completed.store(true, Ordering::SeqCst);
     }
 }

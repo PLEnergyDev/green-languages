@@ -1,10 +1,10 @@
 [package]
-name = "iterations"
+name = "measurements"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "iterations"
+name = "measurements"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
