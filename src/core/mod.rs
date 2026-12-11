@@ -34,7 +34,7 @@ pub enum MeasurementMode {
 }
 
 #[derive(Deserialize, Serialize)]
-pub struct Scenario {
+pub struct Workload {
     pub name: String,
     pub language: Language,
     pub description: Option<String>,
@@ -69,18 +69,18 @@ pub struct Scenario {
 }
 
 #[derive(Debug, Error)]
-pub enum ScenarioError {
-    #[error("Scenario file not found: {0}")]
+pub enum WorkloadError {
+    #[error("Workload file not found: {0}")]
     NotFound(PathBuf),
-    #[error("IO error reading scenario: {0}")]
+    #[error("IO error reading workload: {0}")]
     Io(#[from] std::io::Error),
     #[error("YAML parsing error: {0}")]
     Yaml(#[from] serde_yaml_ng::Error),
-    #[error("Missing code in scenario")]
+    #[error("Missing code in workload")]
     MissingCode,
 }
 
-pub enum ScenarioResult {
+pub enum WorkloadResult {
     Success {
         out: String,
         err: String,
@@ -120,7 +120,7 @@ pub struct Test {
 
 pub mod language;
 pub mod placement;
-pub mod scenario;
+pub mod workload;
 pub mod test;
 pub mod topology;
 pub mod util;

@@ -1,6 +1,6 @@
 use super::placement::{LgEnv, Placement};
 use super::util::java_cp;
-use super::{Language, MeasurementMode, Scenario, ScenarioError, ScenarioResult, Test};
+use super::{Language, MeasurementMode, Workload, WorkloadError, WorkloadResult, Test};
 use nix::sched::{CpuSet, sched_setaffinity};
 use nix::unistd::Pid;
 use serde::Deserialize;
@@ -19,7 +19,7 @@ pub struct PreparedCommand {
     pub mode: MeasurementMode,
 }
 
-impl ScenarioResult {
+impl WorkloadResult {
     pub fn success() -> Self {
         Self::Success {
             out: String::new(),
@@ -48,42 +48,42 @@ impl ScenarioResult {
     }
 }
 
-impl TryFrom<&Path> for Scenario {
-    type Error = ScenarioError;
+impl TryFrom<&Path> for Workload {
+    type Error = WorkloadError;
 
     fn try_from(path: &Path) -> Result<Self, Self::Error> {
         let file = File::open(path).map_err(|e| {
             if e.kind() == ErrorKind::NotFound {
-                ScenarioError::NotFound(path.to_path_buf())
+                WorkloadError::NotFound(path.to_path_buf())
             } else {
-                ScenarioError::Io(e)
+                WorkloadError::Io(e)
             }
         })?;
 
         let reader = BufReader::new(file);
         let mut deserializer = Deserializer::from_reader(reader);
         let first_doc = deserializer.next().ok_or_else(|| {
-            ScenarioError::Io(Error::new(
+            WorkloadError::Io(Error::new(
                 ErrorKind::InvalidData,
-                "No scenario document found in file",
+                "No workload document found in file",
             ))
         })?;
-        let scenario: Scenario =
+        let workload: Workload =
             serde_yaml_ng::Value::deserialize(first_doc).and_then(serde_yaml_ng::from_value)?;
-        Ok(scenario)
+        Ok(workload)
     }
 }
 
-impl TryFrom<&str> for Scenario {
-    type Error = ScenarioError;
+impl TryFrom<&str> for Workload {
+    type Error = WorkloadError;
 
     fn try_from(path: &str) -> Result<Self, Self::Error> {
         Self::try_from(Path::new(path))
     }
 }
 
-impl Scenario {
-    pub fn scenario_dir(&self, output_dir: &Path) -> PathBuf {
+impl Workload {
+    pub fn workload_dir(&self, output_dir: &Path) -> PathBuf {
         output_dir
             .join("build")
             .join(&self.language.to_string())
@@ -92,7 +92,7 @@ impl Scenario {
 
     fn test_dir(&self, test: &Test, output_dir: &Path) -> PathBuf {
         let test_name = test.name.as_ref().expect("test has no name");
-        self.scenario_dir(output_dir).join(test_name)
+        self.workload_dir(output_dir).join(test_name)
     }
 
     fn target_path(&self, test: &Test, output_dir: &Path) -> PathBuf {
@@ -101,7 +101,7 @@ impl Scenario {
     }
 
     fn source_path(&self, output_dir: &Path) -> PathBuf {
-        self.scenario_dir(output_dir)
+        self.workload_dir(output_dir)
             .join(&self.language.source_file())
     }
 
@@ -113,16 +113,16 @@ impl Scenario {
         self.test_dir(test, output_dir).join("expected_stdout.txt")
     }
 
-    pub fn scenario_expected_stdout_path(&self, output_dir: &Path) -> PathBuf {
-        self.scenario_dir(output_dir).join("expected_stdout.txt")
+    pub fn workload_expected_stdout_path(&self, output_dir: &Path) -> PathBuf {
+        self.workload_dir(output_dir).join("expected_stdout.txt")
     }
 
     fn test_stdin_path(&self, test: &Test, output_dir: &Path) -> PathBuf {
         self.test_dir(test, output_dir).join("stdin.txt")
     }
 
-    fn scenario_stdin_path(&self, output_dir: &Path) -> PathBuf {
-        self.scenario_dir(output_dir).join("stdin.txt")
+    fn workload_stdin_path(&self, output_dir: &Path) -> PathBuf {
+        self.workload_dir(output_dir).join("stdin.txt")
     }
 
     fn build_stamp_path(&self, test: &Test, output_dir: &Path) -> PathBuf {
@@ -172,7 +172,7 @@ impl Scenario {
         output_dir: &Path,
         placement: &Placement,
         niceness: Option<i32>,
-    ) -> Result<PreparedCommand, ScenarioError> {
+    ) -> Result<PreparedCommand, WorkloadError> {
         let mode = if self.libgreen.unwrap_or(false) {
             MeasurementMode::Internal
         } else {
@@ -182,7 +182,7 @@ impl Scenario {
         match self.language {
             Language::C | Language::Cpp | Language::Rust | Language::Cs => {
                 if test.runtime_options.is_some() || self.runtime_options.is_some() {
-                    return Err(ScenarioError::Io(std::io::Error::new(
+                    return Err(WorkloadError::Io(std::io::Error::new(
                         std::io::ErrorKind::InvalidInput,
                         format!(
                             "Runtime options are not supported for compiled language '{}'",
@@ -208,7 +208,7 @@ impl Scenario {
             Language::Cs => {
                 let executable = self.test_dir(test, output_dir).join("Program");
                 if !executable.exists() {
-                    return Err(ScenarioError::Io(std::io::Error::new(
+                    return Err(WorkloadError::Io(std::io::Error::new(
                         std::io::ErrorKind::NotFound,
                         "C# executable not found",
                     )));
@@ -235,7 +235,7 @@ impl Scenario {
                 } else if debug_path.exists() {
                     debug_path
                 } else {
-                    return Err(ScenarioError::Io(std::io::Error::new(
+                    return Err(WorkloadError::Io(std::io::Error::new(
                         std::io::ErrorKind::NotFound,
                         "Rust executable not found",
                     )));
@@ -271,11 +271,11 @@ impl Scenario {
         let _ = std::fs::remove_file(&stdout_path);
         let stdout_file = File::create(&stdout_path)?;
         let test_stdin_path = self.test_stdin_path(test, output_dir);
-        let scenario_stdin_path = self.scenario_stdin_path(output_dir);
+        let workload_stdin_path = self.workload_stdin_path(output_dir);
         let stdin_config = if test_stdin_path.exists() {
             Stdio::from(File::open(&test_stdin_path)?)
-        } else if scenario_stdin_path.exists() {
-            Stdio::from(File::open(&scenario_stdin_path)?)
+        } else if workload_stdin_path.exists() {
+            Stdio::from(File::open(&workload_stdin_path)?)
         } else {
             Stdio::null()
         };
@@ -333,7 +333,7 @@ impl Scenario {
     }
 
     pub fn build_command(&self, test: &Test, output_dir: &Path) -> Vec<String> {
-        let scenario = self.scenario_dir(output_dir).to_string_lossy().to_string();
+        let workload = self.workload_dir(output_dir).to_string_lossy().to_string();
         let source = self.source_path(output_dir).to_string_lossy().to_string();
         let target = self
             .target_path(test, output_dir)
@@ -362,7 +362,7 @@ impl Scenario {
             Language::Cs => vec![
                 "dotnet".to_string(),
                 "build".to_string(),
-                scenario,
+                workload,
                 "-p:OutputType=Exe".to_string(),
                 "--output".to_string(),
                 test_dir,
@@ -380,7 +380,7 @@ impl Scenario {
             }
             Language::Rust => {
                 let toml_path = self
-                    .scenario_dir(output_dir)
+                    .workload_dir(output_dir)
                     .join("Cargo.toml")
                     .to_string_lossy()
                     .to_string();
@@ -401,10 +401,10 @@ impl Scenario {
         &mut self,
         test: &mut Test,
         output_dir: &Path,
-    ) -> Result<ScenarioResult, ScenarioError> {
-        let code = self.code.as_ref().ok_or(ScenarioError::MissingCode)?;
+    ) -> Result<WorkloadResult, WorkloadError> {
+        let code = self.code.as_ref().ok_or(WorkloadError::MissingCode)?;
         if code.trim().is_empty() {
-            return Err(ScenarioError::MissingCode);
+            return Err(WorkloadError::MissingCode);
         }
 
         let fingerprint = self.build_fingerprint(test);
@@ -413,26 +413,26 @@ impl Scenario {
             && let Ok(saved) = fs::read_to_string(&stamp_path)
             && saved == fingerprint
         {
-            return Ok(ScenarioResult::success_with(
+            return Ok(WorkloadResult::success_with(
                 "Reusing Build Cache".to_string(),
                 String::new(),
             ));
         }
 
         let source_path = self.source_path(output_dir);
-        let scenario_dir = self.scenario_dir(output_dir);
+        let workload_dir = self.workload_dir(output_dir);
         let test_dir = self.test_dir(test, output_dir);
 
-        fs::create_dir_all(&scenario_dir)?;
+        fs::create_dir_all(&workload_dir)?;
         fs::create_dir_all(&test_dir)?;
         fs::write(&source_path, code)?;
 
         if let Some(stdin_data) = self.stdin.take() {
-            fs::write(self.scenario_stdin_path(output_dir), stdin_data)?;
+            fs::write(self.workload_stdin_path(output_dir), stdin_data)?;
         }
         if let Some(expected_stdout_data) = self.expected_stdout.take() {
             fs::write(
-                self.scenario_expected_stdout_path(output_dir),
+                self.workload_expected_stdout_path(output_dir),
                 expected_stdout_data,
             )?;
         }
@@ -474,11 +474,11 @@ impl Scenario {
                 )?;
             }
             fs::write(&stamp_path, &fingerprint)?;
-            Ok(ScenarioResult::success_with(out, err))
+            Ok(WorkloadResult::success_with(out, err))
         } else {
             test.stdin.take();
             test.expected_stdout.take();
-            Ok(ScenarioResult::failed_with(code, out, err))
+            Ok(WorkloadResult::failed_with(code, out, err))
         }
     }
 
@@ -487,16 +487,16 @@ impl Scenario {
         test: &Test,
         internal_runs: usize,
         output_dir: &Path,
-    ) -> Result<ScenarioResult, ScenarioError> {
+    ) -> Result<WorkloadResult, WorkloadError> {
         let test_expected_stdout_path = self.test_expected_stdout_path(test, output_dir);
-        let scenario_expected_stdout_path = self.scenario_expected_stdout_path(output_dir);
+        let workload_expected_stdout_path = self.workload_expected_stdout_path(output_dir);
 
         let expected_stdout_path = if test_expected_stdout_path.exists() {
             test_expected_stdout_path
-        } else if scenario_expected_stdout_path.exists() {
-            scenario_expected_stdout_path
+        } else if workload_expected_stdout_path.exists() {
+            workload_expected_stdout_path
         } else {
-            return Ok(ScenarioResult::success());
+            return Ok(WorkloadResult::success());
         };
 
         let effective_runs = if self.libgreen.unwrap_or(false) {
@@ -521,7 +521,7 @@ impl Scenario {
                             test.name.as_ref().unwrap_or(&"unknown".to_string()),
                             i + 1
                         );
-                        return Ok(ScenarioResult::failed_with(1, String::new(), err));
+                        return Ok(WorkloadResult::failed_with(1, String::new(), err));
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
@@ -530,21 +530,21 @@ impl Scenario {
                         test.name.as_ref().unwrap_or(&"unknown".to_string()),
                         i + 1
                     );
-                    return Ok(ScenarioResult::failed_with(1, String::new(), err));
+                    return Ok(WorkloadResult::failed_with(1, String::new(), err));
                 }
-                Err(e) => return Err(ScenarioError::Io(e)),
+                Err(e) => return Err(WorkloadError::Io(e)),
             }
         }
 
         let mut extra = [0u8; 1];
         match reader.read(&mut extra) {
-            Ok(0) => Ok(ScenarioResult::success()),
-            Ok(_) => Ok(ScenarioResult::failed_with(
+            Ok(0) => Ok(WorkloadResult::success()),
+            Ok(_) => Ok(WorkloadResult::failed_with(
                 1,
                 "test has more output than expected".to_string(),
                 String::new(),
             )),
-            Err(e) => Err(ScenarioError::Io(e)),
+            Err(e) => Err(WorkloadError::Io(e)),
         }
     }
 
@@ -558,13 +558,13 @@ impl Scenario {
         merged
     }
 
-    fn prepare_cs_build(&self, test: &Test, output_dir: &Path) -> Result<(), ScenarioError> {
-        let csproj_path = self.scenario_dir(output_dir).join("Program.csproj");
+    fn prepare_cs_build(&self, test: &Test, output_dir: &Path) -> Result<(), WorkloadError> {
+        let csproj_path = self.workload_dir(output_dir).join("Program.csproj");
         let mut dep_formatted = String::new();
         let framework = self.framework.as_ref().ok_or_else(|| {
-            ScenarioError::Io(std::io::Error::new(
+            WorkloadError::Io(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                "A .NET framework is required for C# scenarios",
+                "A .NET framework is required for C# workloads",
             ))
         })?;
 
@@ -600,8 +600,8 @@ impl Scenario {
         Ok(())
     }
 
-    fn prepare_rust_build(&self, test: &Test, output_dir: &Path) -> Result<(), ScenarioError> {
-        let toml_path = self.scenario_dir(output_dir).join("Cargo.toml");
+    fn prepare_rust_build(&self, test: &Test, output_dir: &Path) -> Result<(), WorkloadError> {
+        let toml_path = self.workload_dir(output_dir).join("Cargo.toml");
         let mut dep_formatted = String::new();
 
         let deps = test.dependencies.as_ref().or(self.dependencies.as_ref());
@@ -656,7 +656,7 @@ path = "main.rs"
         fs::write(&toml_path, toml_content)?;
 
         if let Some(rustflags) = settings.get("rustflags") {
-            let cargo_config_dir = self.scenario_dir(output_dir).join(".cargo");
+            let cargo_config_dir = self.workload_dir(output_dir).join(".cargo");
             fs::create_dir_all(&cargo_config_dir)?;
             fs::write(
                 cargo_config_dir.join("config.toml"),

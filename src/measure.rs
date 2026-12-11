@@ -1,9 +1,9 @@
 use crate::MeasureCommand;
 use crate::core::placement::{Placement, SocketSelection, join, plan};
-use crate::core::scenario::PreparedCommand;
+use crate::core::workload::PreparedCommand;
 use crate::core::topology::Topology;
 use crate::core::util::Measurement;
-use crate::core::{MeasurementMode, Scenario, ScenarioResult, Test};
+use crate::core::{MeasurementMode, Workload, WorkloadResult, Test};
 use crate::pivot::{RawSample, pivot};
 use csv::WriterBuilder;
 use log::{error, info, warn};
@@ -65,14 +65,14 @@ impl MeasureCommand {
             topo,
         };
 
-        for scenario_path_str in &args.scenarios {
-            let scenario_path = scenario_path_str.as_path();
-            let mut scenario = Scenario::try_from(scenario_path)?;
+        for workload_path_str in &args.workloads {
+            let workload_path = workload_path_str.as_path();
+            let mut workload = Workload::try_from(workload_path)?;
 
-            let mut tests = Test::iterate_from_file(scenario_path)?.peekable();
+            let mut tests = Test::iterate_from_file(workload_path)?.peekable();
 
             if tests.peek().is_none() {
-                if let Err(err) = Self::process_test(&cfg, &mut scenario, Test::default()) {
+                if let Err(err) = Self::process_test(&cfg, &mut workload, Test::default()) {
                     error!("{}", err);
                 }
             } else {
@@ -81,7 +81,7 @@ impl MeasureCommand {
                     if test.name.is_none() {
                         test.name = Some((test_index + 1).to_string());
                     }
-                    if let Err(err) = Self::process_test(&cfg, &mut scenario, test) {
+                    if let Err(err) = Self::process_test(&cfg, &mut workload, test) {
                         error!("{}", err);
                     }
                 }
@@ -93,11 +93,11 @@ impl MeasureCommand {
 
     fn verify_output(
         cfg: &RunConfig,
-        scenario: &mut Scenario,
+        workload: &mut Workload,
         test: &Test,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        match scenario.verify_test(test, cfg.internal_runs, &cfg.output_dir) {
-            Ok(ScenarioResult::Success { out, err }) => {
+        match workload.verify_test(test, cfg.internal_runs, &cfg.output_dir) {
+            Ok(WorkloadResult::Success { out, err }) => {
                 if !out.trim().is_empty() {
                     info!("    Verification output:\n{}", out.trim());
                 }
@@ -106,7 +106,7 @@ impl MeasureCommand {
                 }
                 Ok(())
             }
-            Ok(ScenarioResult::Failed {
+            Ok(WorkloadResult::Failed {
                 exit_code,
                 out,
                 err,
@@ -125,22 +125,22 @@ impl MeasureCommand {
 
     fn process_test(
         cfg: &RunConfig,
-        scenario: &mut Scenario,
+        workload: &mut Workload,
         mut test: Test,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let test_name = test.name.clone().unwrap();
 
-        let mode = if scenario.libgreen.unwrap_or(false) {
+        let mode = if workload.libgreen.unwrap_or(false) {
             MeasurementMode::Internal
         } else {
             MeasurementMode::Process
         };
 
-        // Precedence: test > scenario > CLI.
+        // Precedence: test > workload > CLI.
         let selection = test
             .sockets
             .clone()
-            .or_else(|| scenario.sockets.clone())
+            .or_else(|| workload.sockets.clone())
             .or_else(|| cfg.sockets.clone());
         let placement = plan(selection.as_ref(), cfg.affinity.as_deref(), &cfg.topo)?;
 
@@ -161,8 +161,8 @@ impl MeasureCommand {
 
         info!(
             "[{} | {} | {} | {} | {}@{} | sockets {}]",
-            scenario.language,
-            scenario.name,
+            workload.language,
+            workload.name,
             test_name,
             mode,
             niceness_str,
@@ -171,8 +171,8 @@ impl MeasureCommand {
         );
         info!("  Build started");
 
-        match scenario.build_test(&mut test, &cfg.output_dir) {
-            Ok(ScenarioResult::Success { out, err }) => {
+        match workload.build_test(&mut test, &cfg.output_dir) {
+            Ok(WorkloadResult::Success { out, err }) => {
                 info!("  Build success");
                 if !out.trim().is_empty() {
                     info!("  Build output:\n{}", out.trim());
@@ -181,7 +181,7 @@ impl MeasureCommand {
                     warn!("  Build warnings:\n{}", err.trim());
                 }
             }
-            Ok(ScenarioResult::Failed {
+            Ok(WorkloadResult::Failed {
                 exit_code,
                 out,
                 err,
@@ -200,7 +200,7 @@ impl MeasureCommand {
         }
 
         info!("  Test started ({} internal runs)", cfg.internal_runs);
-        Self::measure(cfg, scenario, &test, &placement)?;
+        Self::measure(cfg, workload, &test, &placement)?;
         info!("  Test completed");
 
         Ok(())
@@ -224,7 +224,7 @@ impl MeasureCommand {
 
     fn write_measurements(
         cfg: &RunConfig,
-        scenario: &Scenario,
+        workload: &Workload,
         test: &Test,
         mode: MeasurementMode,
         placement: &Placement,
@@ -257,8 +257,8 @@ impl MeasureCommand {
                 last_ended = Some(raw.ended);
             }
             writer.serialize(crate::Measurement {
-                scenario: scenario.name.clone(),
-                language: scenario.language.to_string(),
+                workload: workload.name.clone(),
+                language: workload.language.to_string(),
                 test: test.name.clone().unwrap_or_default(),
                 niceness: cfg.niceness,
                 affinity: affinity_str.clone(),
@@ -297,7 +297,7 @@ impl MeasureCommand {
 
     fn measure(
         cfg: &RunConfig,
-        scenario: &mut Scenario,
+        workload: &mut Workload,
         test: &Test,
         placement: &Placement,
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -313,7 +313,7 @@ impl MeasureCommand {
             lg_env,
             measurement_path,
             mode,
-        } = scenario.exec_command(
+        } = workload.exec_command(
             test,
             cfg.internal_runs,
             &cfg.metrics,
@@ -343,14 +343,14 @@ impl MeasureCommand {
             return Err(err);
         }
 
-        if let Err(err) = Self::verify_output(cfg, scenario, test) {
+        if let Err(err) = Self::verify_output(cfg, workload, test) {
             let _ = fs::remove_file(&measurement_path);
             return Err(err);
         }
 
         if measurement_path.exists() {
             if let Err(e) =
-                Self::write_measurements(cfg, scenario, test, mode, placement, &measurement_path)
+                Self::write_measurements(cfg, workload, test, mode, placement, &measurement_path)
             {
                 error!("    Failed to write measurements: {}", e);
             }

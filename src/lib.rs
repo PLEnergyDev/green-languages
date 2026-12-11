@@ -10,13 +10,13 @@ use crate::core::MeasurementMode;
 use crate::core::placement::SocketSelection;
 
 const LONG_ABOUT: &str = "\
-Builds and runs each scenario file, measures it with libgreen, and appends one row per \
+Builds and runs each workload file, measures it with libgreen, and appends one row per \
 measurement and socket to <OUTPUT>/measurements.csv. Progress, warnings and errors are \
 logged to <OUTPUT>/measurements.log.
 
 Measurement modes:
   process   The whole program run is measured (default).
-  internal  Set `libgreen: true` in the scenario. Only the code between measure_start() and
+  internal  Set `libgreen: true` in the workload. Only the code between measure_start() and
             measure_stop() is measured, repeated --internal-runs times.
 
 Metrics are only collected when enabled with their flag. Wall-clock time is always collected.";
@@ -29,8 +29,8 @@ PLACEMENT:
   --cstates) are collected. Without --affinity, the benchmark is also pinned to all CPUs of
   those sockets. With both, the affinity CPUs must lie inside the selected sockets.
   Results are reported per socket: one CSV row per measurement and socket.
-  A scenario file may set `sockets:` (\"all\" or a list). The order of precedence is
-  test > scenario > --sockets.
+  A workload file may set `sockets:` (\"all\" or a list). The order of precedence is
+  test > workload > --sockets.
 
 EXAMPLES:
   green-languages fibonacci.yml --rapl
@@ -50,9 +50,9 @@ Reading hardware counters requires sufficient permissions (root or CAP_PERFMON).
     after_long_help = AFTER_LONG_HELP
 )]
 pub struct MeasureCommand {
-    /// Scenario YAML files to build, run and measure
-    #[arg(required = true, num_args = 1.., value_name = "SCENARIO")]
-    pub scenarios: Vec<PathBuf>,
+    /// Workload YAML files to build, run and measure
+    #[arg(required = true, num_args = 1.., value_name = "WORKLOAD")]
+    pub workloads: Vec<PathBuf>,
 
     /// Directory for measurements.csv, measurements.log and build artifacts [default: .]
     #[arg(short, long, value_name = "DIR", help_heading = "Execution")]
@@ -125,7 +125,7 @@ pub struct MeasureCommand {
 
 #[derive(Debug, Serialize)]
 pub struct Measurement {
-    pub scenario: String,
+    pub workload: String,
     pub language: String,
     pub test: String,
     pub niceness: Option<i32>,

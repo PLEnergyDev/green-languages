@@ -6,7 +6,7 @@
 
 ## Usage
 
-Provide a scenario and enable a performance metric bundle:
+Provide a workload and enable a performance metric bundle:
 
 ```sh
 green-languages fibonacci.yml --rapl
@@ -15,7 +15,7 @@ green-languages fibonacci.yml --rapl
 If the program builds and executes successfully, `measurements.csv` is created in `--output` (default `.`). Progress, warnings and errors are logged to `measurements.log` in the same directory. One row is written per measurement **and socket**:
 
 ```csv
-scenario,language,test,niceness,affinity,sockets,socket,mode,internal_run,time,pkg,cores,gpu,ram,psys,cycles,l1d_misses,l1i_misses,llc_misses,branch_misses,c1_core_residency,c3_core_residency,c6_core_residency,c7_core_residency,c2_pkg_residency,c3_pkg_residency,c6_pkg_residency,c8_pkg_residency,c10_pkg_residency,ended
+workload,language,test,niceness,affinity,sockets,socket,mode,internal_run,time,pkg,cores,gpu,ram,psys,cycles,l1d_misses,l1i_misses,llc_misses,branch_misses,c1_core_residency,c3_core_residency,c6_core_residency,c7_core_residency,c2_pkg_residency,c3_pkg_residency,c6_pkg_residency,c8_pkg_residency,c10_pkg_residency,ended
 fibonacci,c,1,,,,0,process,1,51896,1.21,0.815,0.002,,2.134,,,,,,,,,,,,,,,1772538757758410
 ```
 
@@ -25,7 +25,7 @@ Run `green-languages --help` for the full option reference.
 
 | Option                                     | Description                                                                                    |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `<SCENARIO>...`                            | One or more scenario YAML files to build, run and measure                                      |
+| `<WORKLOAD>...`                            | One or more workload YAML files to build, run and measure                                      |
 | `-o, --output <DIR>`                       | Directory for `measurements.csv`, `measurements.log` and build artifacts (default `.`)         |
 | `-i, --internal-runs <N>`                  | Measured repetitions per execution; internal mode only, ignored in process mode (default `1`) |
 | `-c, --cooldown <MS>`                      | Sleep before each execution, in milliseconds (default `0`)                                     |
@@ -42,7 +42,7 @@ Reading hardware counters requires sufficient permissions (root or `CAP_PERFMON`
 - `--affinity` pins the benchmark to the given CPUs. Per-CPU metrics (`--cycles`, `--misses` and the core part of `--cstates`) are collected only on those CPUs.
 - `--sockets` selects the sockets whose package metrics (`--rapl` and the package part of `--cstates`) are collected. Without `--affinity`, the benchmark is also pinned to all CPUs of those sockets. With both, the affinity CPUs must lie inside the selected sockets.
 - The socket topology is detected from sysfs. Per-CPU samples are summed within their socket, and `time` is copied to every socket row of a measurement.
-- `sockets:` can also be set in a scenario file (`all` or a list) or on a test. Precedence: test > scenario > `--sockets`.
+- `sockets:` can also be set in a workload file (`all` or a list) or on a test. Precedence: test > workload > `--sockets`.
 
 ```sh
 green-languages a.yml --sockets 0 --affinity 0,1 --rapl --cycles
@@ -63,15 +63,15 @@ green-languages a.yml b.yml -o results --sockets all --rapl
 | `--misses`  | L1D, L1I, LLC, Branch Misses     | Count  |
 | `--cstates` | CPU Low Power C-States           | Micros |
 
-## Scenarios
+## Workloads
 
 **Check some [examples](examples).**
 
-**Check the complete set of scenarios [green-languages-scenarios](https://github.com/PLEnergyDev/green-languages-scenarios).**
+**Check the complete set of workloads [green-languages-scenarios](https://github.com/PLEnergyDev/green-languages-scenarios).**
 
-A scenario is a **YAML file** holding data to execute a program written in a programming language.
+A workload is a **YAML file** holding data to execute a program written in a programming language.
 
-A basic example of a scenario written in C is shown. Per default, it measures the performance metrics of the whole process.
+A basic example of a workload written in C is shown. Per default, it measures the performance metrics of the whole process.
 
 ```yml
 name: fibonacci
@@ -93,7 +93,7 @@ code: |
 
 To measure a code segment in `C`, use `measure_start()` and `measure_end()` from `green.h` and enable `libgreen: true`.
 
-The `libgreen: true` mapping enables the `internal` mode. In this mode, your executed benchmark receives `<internal_runs>` as an appended command-line argument (after any scenario `arguments`). The selected metrics, sockets and CPUs are passed to libgreen through the `LG_METRICS`, `LG_OUTPUT`, `LG_SOCKETS` and `LG_CPUS` environment variables, so `measure_start()` takes no arguments.
+The `libgreen: true` mapping enables the `internal` mode. In this mode, your executed benchmark receives `<internal_runs>` as an appended command-line argument (after any workload `arguments`). The selected metrics, sockets and CPUs are passed to libgreen through the `LG_METRICS`, `LG_OUTPUT`, `LG_SOCKETS` and `LG_CPUS` environment variables, so `measure_start()` takes no arguments.
 
 Call `measure_start()` and `measure_stop(context)`:
 
@@ -264,7 +264,7 @@ class Program {
 
 ## Tests
 
-To define multiple tests within for same scenario, enumerate the tests at the end of the file using `---` as delimiter.
+To define multiple tests within for same workload, enumerate the tests at the end of the file using `---` as delimiter.
 
 The example also shows how to pass compile time arguments and how to verify that the program output is correct.
 
@@ -323,22 +323,22 @@ expected_stdout: !!binary |
     MTAyMzM0MTU1Cg==
 ```
 
-## All Scenario Mappings
+## All Workload Mappings
 
 | Field           | Type   | Required | Description                                                                                 |
 | --------------- | ------ | -------- | ------------------------------------------------------------------------------------------- |
-| name            | String | Yes      | Scenario identifier used in output and logs. Test-level defines the test name               |
+| name            | String | Yes      | Workload identifier used in output and logs. Test-level defines the test name               |
 | language        | String | Yes      | Language: `c`, `cpp`, `cs`, `java`, `rust`                                      |
 | code            | String | Yes      | Source code to compile and execute                                                          |
-| description     | String | No       | Human-readable scenario description                                                         |
-| compile_options | List   | No       | Compiler flags for compiled languages. Test-level overrides scenario-level                  |
-| runtime_options | List   | No       | Runtime interpreter flags for non-compiled languages. Test-level overrides scenario-level   |
-| arguments       | List   | No       | Program arguments. Test-level overrides scenario-level. Supports strings, numbers, booleans |
+| description     | String | No       | Human-readable workload description                                                         |
+| compile_options | List   | No       | Compiler flags for compiled languages. Test-level overrides workload-level                  |
+| runtime_options | List   | No       | Runtime interpreter flags for non-compiled languages. Test-level overrides workload-level   |
+| arguments       | List   | No       | Program arguments. Test-level overrides workload-level. Supports strings, numbers, booleans |
 | framework       | String | No       | Required for C#: target framework (e.g.,net8.0)                                             |
 | dependencies    | List   | No       | External package dependencies with name and optional version                                |
 | libgreen        | Bool   | No       | `true` enables internal mode: only code between `measure_start()` and `measure_stop()` is measured |
-| sockets         | String or List | No | `all` or a list of socket ids for package metrics. Precedence: test > scenario > `--sockets` |
-| settings        | Map    | No       | Language-specific settings (e.g. Rust `edition`). Test-level overrides scenario-level       |
-| stdin           | Binary | No       | Base64-encoded input piped to program. Test-level overrides scenario-level                  |
-| expected_stdout | Binary | No       | Base64-encoded expected output for verification. Test-level overrides scenario-level        |
+| sockets         | String or List | No | `all` or a list of socket ids for package metrics. Precedence: test > workload > `--sockets` |
+| settings        | Map    | No       | Language-specific settings (e.g. Rust `edition`). Test-level overrides workload-level       |
+| stdin           | Binary | No       | Base64-encoded input piped to program. Test-level overrides workload-level                  |
+| expected_stdout | Binary | No       | Base64-encoded expected output for verification. Test-level overrides workload-level        |
 
