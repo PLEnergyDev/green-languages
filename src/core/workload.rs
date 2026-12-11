@@ -303,21 +303,14 @@ impl Workload {
                             )
                         })?;
                     }
-                    sched_setaffinity(Pid::from_raw(0), &cpu_set).map_err(|e| {
-                        std::io::Error::new(
-                            std::io::ErrorKind::Other,
-                            format!("Failed to set CPU affinity: {}", e),
-                        )
-                    })?;
+                    sched_setaffinity(Pid::from_raw(0), &cpu_set)
+                        .map_err(|e| std::io::Error::from_raw_os_error(e as i32))?;
                 }
 
                 if let Some(niceness_value) = niceness
                     && libc::setpriority(libc::PRIO_PROCESS, 0, niceness_value) != 0
                 {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        "Failed to set process priority",
-                    ));
+                    return Err(std::io::Error::last_os_error());
                 }
 
                 Ok(())
