@@ -21,17 +21,16 @@ code: |
     }
 
     int main(int argc, char **argv) {
-        if (argc < 4) {
-            fprintf(stderr, "Usage: %s <m> <internal_runs> <metrics>\n", argv[0]);
+        if (argc < 3) {
+            fprintf(stderr, "Usage: %s <m> <internal_runs>\n", argv[0]);
             return 1;
         }
 
         int m = atoi(argv[1]);
         int internal_runs = atoi(argv[2]);
-        const char *metrics = argv[3];
 
         for (int i = 0; i < internal_runs; i++) {
-            void *context = measure_start(metrics);
+            void *context = measure_start();
             run_benchmark(m);
             measure_stop(context);
         }

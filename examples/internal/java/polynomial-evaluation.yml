@@ -10,7 +10,7 @@ libgreen: true
 code: |
     class Green {
         static { System.loadLibrary("green"); }
-        public native long measureStart(String events);
+        public native long measureStart();
         public native void measureStop(long context);
     }
 
@@ -34,20 +34,19 @@ code: |
         }
 
         public static void main(String[] args) {
-            if (args.length < 4) {
-                System.err.println("Usage: <program> <degree> <x> <internal_runs> <metrics>");
+            if (args.length < 3) {
+                System.err.println("Usage: <program> <degree> <x> <internal_runs>");
                 System.exit(1);
             }
 
             int degree = Integer.parseInt(args[0]);
             double x = Double.parseDouble(args[1]);
             int internal_runs = Integer.parseInt(args[2]);
-            String metrics = args[3];
 
             Green green = new Green();
 
             for (int i = 0; i < internal_runs; i++) {
-                long context = green.measureStart(metrics);
+                long context = green.measureStart();
                 run_benchmark(degree, x);
                 green.measureStop(context);
             }

@@ -11,7 +11,7 @@ code: |
 
     public class Program {
         [DllImport("libgreen", EntryPoint = "measure_start")]
-        public static extern IntPtr measure_start([MarshalAs(UnmanagedType.LPStr)] string metrics);
+        public static extern IntPtr measure_start();
 
         [DllImport("libgreen", EntryPoint = "measure_stop")]
         public static extern void measure_stop(IntPtr context);
@@ -45,17 +45,16 @@ code: |
         }
 
         public static void Main(string[] args) {
-            if (args.Length < 3) {
-                Console.Error.WriteLine("Usage: <program> <n> <internal_runs> <metrics>");
+            if (args.Length < 2) {
+                Console.Error.WriteLine("Usage: <program> <n> <internal_runs>");
                 Environment.Exit(1);
             }
 
             int n = int.Parse(args[0]);
             int internal_runs = int.Parse(args[1]);
-            string metrics = args[2];
 
             for (int i = 0; i < internal_runs; i++) {
-                IntPtr context = measure_start(metrics);
+                IntPtr context = measure_start();
                 run_benchmark(n);
                 measure_stop(context);
             }

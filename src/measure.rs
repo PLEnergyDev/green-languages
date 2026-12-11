@@ -1,12 +1,27 @@
+use crate::MeasureCommand;
+use crate::core::placement::{Placement, SocketSelection, join, plan};
 use crate::core::scenario::PreparedCommand;
+use crate::core::topology::Topology;
 use crate::core::util::Measurement;
 use crate::core::{MeasurementMode, Scenario, ScenarioResult, Test};
-use crate::{MeasureCommand, RawMeasurement};
+use crate::pivot::{RawSample, pivot};
 use csv::WriterBuilder;
 use log::{error, info, warn};
 use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
 use std::process::Output;
+
+struct RunConfig {
+    internal_runs: usize,
+    cooldown: u64,
+    metrics: String,
+    output_dir: PathBuf,
+    affinity: Option<Vec<usize>>,
+    sockets: Option<SocketSelection>,
+    niceness: Option<i32>,
+    warnings: bool,
+    topo: Topology,
+}
 
 impl MeasureCommand {
     pub fn metrics_string(&self) -> String {
@@ -29,7 +44,26 @@ impl MeasureCommand {
     pub fn handle(args: Self) -> Result<(), Box<dyn std::error::Error>> {
         let output_dir = args.output.clone().unwrap_or_else(|| PathBuf::from("."));
         std::fs::create_dir_all(&output_dir)?;
-        let metrics = args.metrics_string();
+
+        let warnings = !args.no_warnings;
+        let topo = Topology::detect().unwrap_or_else(|e| {
+            if warnings {
+                warn!("Cannot read CPU topology: {}", e);
+            }
+            Topology::default()
+        });
+
+        let cfg = RunConfig {
+            internal_runs: args.internal_runs,
+            cooldown: args.cooldown,
+            metrics: args.metrics_string(),
+            output_dir,
+            affinity: args.affinity.clone(),
+            sockets: args.sockets.clone(),
+            niceness: args.niceness,
+            warnings,
+            topo,
+        };
 
         for scenario_path_str in &args.scenarios {
             let scenario_path = scenario_path_str.as_path();
@@ -38,16 +72,7 @@ impl MeasureCommand {
             let mut tests = Test::iterate_from_file(scenario_path)?.peekable();
 
             if tests.peek().is_none() {
-                if let Err(err) = Self::process_test(
-                    &mut scenario,
-                    Test::default(),
-                    args.internal_runs,
-                    args.cooldown,
-                    &metrics,
-                    &output_dir,
-                    args.affinity.clone(),
-                    args.niceness,
-                ) {
+                if let Err(err) = Self::process_test(&cfg, &mut scenario, Test::default()) {
                     error!("{}", err);
                 }
             } else {
@@ -56,16 +81,7 @@ impl MeasureCommand {
                     if test.name.is_none() {
                         test.name = Some((test_index + 1).to_string());
                     }
-                    if let Err(err) = Self::process_test(
-                        &mut scenario,
-                        test,
-                        args.internal_runs,
-                        args.cooldown,
-                        &metrics,
-                        &output_dir,
-                        args.affinity.clone(),
-                        args.niceness,
-                    ) {
+                    if let Err(err) = Self::process_test(&cfg, &mut scenario, test) {
                         error!("{}", err);
                     }
                 }
@@ -76,12 +92,11 @@ impl MeasureCommand {
     }
 
     fn verify_output(
+        cfg: &RunConfig,
         scenario: &mut Scenario,
         test: &Test,
-        internal_runs: usize,
-        output_dir: &PathBuf,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        match scenario.verify_test(test, internal_runs, output_dir) {
+        match scenario.verify_test(test, cfg.internal_runs, &cfg.output_dir) {
             Ok(ScenarioResult::Success { out, err }) => {
                 if !out.trim().is_empty() {
                     info!("    Verification output:\n{}", out.trim());
@@ -109,16 +124,11 @@ impl MeasureCommand {
     }
 
     fn process_test(
+        cfg: &RunConfig,
         scenario: &mut Scenario,
         mut test: Test,
-        internal_runs: usize,
-        cooldown: u64,
-        metrics: &str,
-        output_dir: &PathBuf,
-        affinity: Option<Vec<usize>>,
-        niceness: Option<i32>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let test_name = test.name.as_ref().unwrap();
+        let test_name = test.name.clone().unwrap();
 
         let mode = if scenario.libgreen.unwrap_or(false) {
             MeasurementMode::Internal
@@ -126,32 +136,48 @@ impl MeasureCommand {
             MeasurementMode::Process
         };
 
-        let affinity_str = affinity
-            .as_ref()
-            .map(|a| {
-                a.iter()
-                    .map(|n| n.to_string())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            })
+        // Precedence: test > scenario > CLI.
+        let selection = test
+            .sockets
+            .clone()
+            .or_else(|| scenario.sockets.clone())
+            .or_else(|| cfg.sockets.clone());
+        let placement = plan(selection.as_ref(), cfg.affinity.as_deref(), &cfg.topo)?;
+
+        let affinity_str = placement
+            .affinity
+            .as_deref()
+            .map(join)
             .unwrap_or_else(|| "-".to_string());
-        let niceness_str = niceness
+        let sockets_str = placement
+            .sockets
+            .as_deref()
+            .map(join)
+            .unwrap_or_else(|| "-".to_string());
+        let niceness_str = cfg
+            .niceness
             .map(|n| n.to_string())
             .unwrap_or_else(|| "-".to_string());
 
         info!(
-            "[{} | {} | {} | {} | {}@{}]",
-            scenario.language, scenario.name, test_name, mode, niceness_str, affinity_str
+            "[{} | {} | {} | {} | {}@{} | sockets {}]",
+            scenario.language,
+            scenario.name,
+            test_name,
+            mode,
+            niceness_str,
+            affinity_str,
+            sockets_str
         );
         info!("  Build started");
 
-        match scenario.build_test(&mut test, output_dir) {
+        match scenario.build_test(&mut test, &cfg.output_dir) {
             Ok(ScenarioResult::Success { out, err }) => {
                 info!("  Build success");
                 if !out.trim().is_empty() {
                     info!("  Build output:\n{}", out.trim());
                 }
-                if !err.trim().is_empty() {
+                if cfg.warnings && !err.trim().is_empty() {
                     warn!("  Build warnings:\n{}", err.trim());
                 }
             }
@@ -173,23 +199,14 @@ impl MeasureCommand {
             }
         }
 
-        info!("  Test started ({} internal runs)", internal_runs);
-        Self::measure(
-            scenario,
-            &test,
-            internal_runs,
-            cooldown,
-            metrics,
-            output_dir,
-            affinity,
-            niceness,
-        )?;
+        info!("  Test started ({} internal runs)", cfg.internal_runs);
+        Self::measure(cfg, scenario, &test, &placement)?;
         info!("  Test completed");
 
         Ok(())
     }
 
-    fn validate_output(output: &Output) -> Result<(), Box<dyn std::error::Error>> {
+    fn validate_output(output: &Output, warnings: bool) -> Result<(), Box<dyn std::error::Error>> {
         if !output.status.success() {
             let exit_code = output.status.code().unwrap_or(-1);
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -199,29 +216,30 @@ impl MeasureCommand {
             return Err(format!("Execution failed with exit code {}", exit_code).into());
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if !stderr.trim().is_empty() {
+        if warnings && !stderr.trim().is_empty() {
             warn!("    Execution warnings:\n{}", stderr.trim());
         }
         Ok(())
     }
 
     fn write_measurements(
+        cfg: &RunConfig,
         scenario: &Scenario,
         test: &Test,
         mode: MeasurementMode,
-        affinity: Option<&Vec<usize>>,
-        niceness: Option<i32>,
+        placement: &Placement,
         measurement_path: &PathBuf,
-        output_dir: &PathBuf,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let affinity_str = affinity.map(|a| {
-            a.iter()
-                .map(|n| n.to_string())
-                .collect::<Vec<_>>()
-                .join(",")
-        });
+        let affinity_str = placement.affinity.as_deref().map(join);
+        let sockets_str = placement.sockets.as_deref().map(join);
 
-        let csv_path = output_dir.join("measurements.csv");
+        let mut reader = csv::Reader::from_path(measurement_path)?;
+        let samples = reader
+            .deserialize::<RawSample>()
+            .collect::<Result<Vec<_>, _>>()?;
+        let rows = pivot(samples)?;
+
+        let csv_path = cfg.output_dir.join("measurements.csv");
         let file_exists = csv_path.exists();
         let out_file = OpenOptions::new()
             .create(true)
@@ -231,16 +249,21 @@ impl MeasureCommand {
             .has_headers(!file_exists)
             .from_writer(out_file);
 
-        let mut reader = csv::Reader::from_path(measurement_path)?;
-        let mut internal_run = 1usize;
-        for result in reader.deserialize::<RawMeasurement>() {
-            let raw = result?;
+        let mut internal_run = 0usize;
+        let mut last_ended: Option<i64> = None;
+        for raw in rows {
+            if last_ended != Some(raw.ended) {
+                internal_run += 1;
+                last_ended = Some(raw.ended);
+            }
             writer.serialize(crate::Measurement {
                 scenario: scenario.name.clone(),
                 language: scenario.language.to_string(),
                 test: test.name.clone().unwrap_or_default(),
-                niceness,
+                niceness: cfg.niceness,
                 affinity: affinity_str.clone(),
+                sockets: sockets_str.clone(),
+                socket: raw.socket,
                 mode,
                 internal_run,
                 time: raw.time,
@@ -265,7 +288,6 @@ impl MeasureCommand {
                 c10_pkg_residency: raw.c10_pkg_residency,
                 ended: raw.ended,
             })?;
-            internal_run += 1;
         }
 
         writer.flush()?;
@@ -274,73 +296,73 @@ impl MeasureCommand {
     }
 
     fn measure(
+        cfg: &RunConfig,
         scenario: &mut Scenario,
         test: &Test,
-        internal_runs: usize,
-        cooldown: u64,
-        metrics: &str,
-        output_dir: &PathBuf,
-        affinity: Option<Vec<usize>>,
-        niceness: Option<i32>,
+        placement: &Placement,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        if cooldown > 0 {
-            info!("    Cooldown {}ms", cooldown);
-            std::thread::sleep(std::time::Duration::from_millis(cooldown));
+        if cfg.cooldown > 0 {
+            info!("    Cooldown {}ms", cfg.cooldown);
+            std::thread::sleep(std::time::Duration::from_millis(cfg.cooldown));
         }
 
         info!("    Execution started");
 
         let PreparedCommand {
             mut command,
-            metrics: metrics_str,
+            lg_env,
             measurement_path,
             mode,
         } = scenario.exec_command(
             test,
-            internal_runs,
-            metrics,
-            output_dir,
-            affinity.clone(),
-            niceness,
+            cfg.internal_runs,
+            &cfg.metrics,
+            &cfg.output_dir,
+            placement,
+            cfg.niceness,
         )?;
-        let child = command.spawn()?;
+        let mut child = command.spawn()?;
 
         let output = match mode {
             MeasurementMode::Process => {
-                unsafe {
-                    std::env::set_var("LG_OUTPUT", &measurement_path);
-                }
-                let _context = Measurement::start(&metrics_str);
-                unsafe {
-                    std::env::remove_var("LG_OUTPUT");
-                }
+                unsafe { lg_env.install_in_process() };
+                let context = Measurement::start();
+                unsafe { lg_env.clear_from_process() };
+                let Some(_context) = context else {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("libgreen failed to start the measurement".into());
+                };
                 child.wait_with_output()?
             }
             MeasurementMode::Internal => child.wait_with_output()?,
         };
 
-        if let Err(err) = Self::validate_output(&output) {
+        if let Err(err) = Self::validate_output(&output, cfg.warnings) {
             let _ = fs::remove_file(&measurement_path);
             return Err(err);
         }
 
-        if let Err(err) = Self::verify_output(scenario, test, internal_runs, output_dir) {
+        if let Err(err) = Self::verify_output(cfg, scenario, test) {
             let _ = fs::remove_file(&measurement_path);
             return Err(err);
         }
 
         if measurement_path.exists() {
-            if let Err(e) = Self::write_measurements(
-                scenario,
-                test,
-                mode,
-                affinity.as_ref(),
-                niceness,
-                &measurement_path,
-                output_dir,
-            ) {
+            if let Err(e) =
+                Self::write_measurements(cfg, scenario, test, mode, placement, &measurement_path)
+            {
                 error!("    Failed to write measurements: {}", e);
             }
+        } else {
+            error!(
+                "    No measurements were produced{}",
+                if cfg.warnings {
+                    ""
+                } else {
+                    " (libgreen diagnostics are hidden by --no-warnings)"
+                }
+            );
         }
 
         info!("    Execution completed");
@@ -348,3 +370,4 @@ impl MeasureCommand {
         Ok(())
     }
 }
+

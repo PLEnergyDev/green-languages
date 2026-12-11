@@ -32,18 +32,17 @@ code: |
     }
 
     int main(int argc, char **argv) {
-        if (argc < 5) {
-            fprintf(stderr, "Usage: %s <degree> <x> <internal_runs> <metrics>\n", argv[0]);
+        if (argc < 4) {
+            fprintf(stderr, "Usage: %s <degree> <x> <internal_runs>\n", argv[0]);
             return 1;
         }
 
         int degree = atoi(argv[1]);
         double x = atof(argv[2]);
         int internal_runs = atoi(argv[3]);
-        const char *metrics = argv[4];
 
         for (int i = 0; i < internal_runs; i++) {
-            void *context = measure_start(metrics);
+            void *context = measure_start();
             run_benchmark(degree, x);
             measure_stop(context);
         }

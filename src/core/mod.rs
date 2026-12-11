@@ -1,3 +1,4 @@
+use self::placement::SocketSelection;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -44,6 +45,7 @@ pub struct Scenario {
     pub dependencies: Option<Vec<Dependency>>,
     pub settings: Option<HashMap<String, String>>,
     pub libgreen: Option<bool>,
+    pub sockets: Option<SocketSelection>,
     #[serde(default, deserialize_with = "deserialize_args")]
     pub arguments: Option<Vec<String>>,
     #[serde(
@@ -97,6 +99,7 @@ pub struct Test {
     pub runtime_options: Option<Vec<String>>,
     pub dependencies: Option<Vec<Dependency>>,
     pub settings: Option<HashMap<String, String>>,
+    pub sockets: Option<SocketSelection>,
     #[serde(default, deserialize_with = "deserialize_args")]
     pub arguments: Option<Vec<String>>,
     #[serde(
@@ -116,7 +119,9 @@ pub struct Test {
 }
 
 pub mod language;
+pub mod placement;
 pub mod scenario;
 pub mod test;
+pub mod topology;
 pub mod util;
 

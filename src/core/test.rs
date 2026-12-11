@@ -26,6 +26,7 @@ impl Default for Test {
             runtime_options: None,
             dependencies: None,
             settings: None,
+            sockets: None,
             arguments: None,
             stdin: None,
             expected_stdout: None,

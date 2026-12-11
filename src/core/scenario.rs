@@ -1,3 +1,4 @@
+use super::placement::{LgEnv, Placement};
 use super::util::java_cp;
 use super::{Language, MeasurementMode, Scenario, ScenarioError, ScenarioResult, Test};
 use nix::sched::{CpuSet, sched_setaffinity};
@@ -13,7 +14,7 @@ use std::process::{Command, Stdio};
 
 pub struct PreparedCommand {
     pub command: Command,
-    pub metrics: String,
+    pub lg_env: LgEnv,
     pub measurement_path: PathBuf,
     pub mode: MeasurementMode,
 }
@@ -169,7 +170,7 @@ impl Scenario {
         internal_runs: usize,
         metrics: &str,
         output_dir: &Path,
-        affinity: Option<Vec<usize>>,
+        placement: &Placement,
         niceness: Option<i32>,
     ) -> Result<PreparedCommand, ScenarioError> {
         let mode = if self.libgreen.unwrap_or(false) {
@@ -264,7 +265,6 @@ impl Scenario {
 
         if matches!(mode, MeasurementMode::Internal) {
             command.push(internal_runs.to_string());
-            command.push(metrics.to_string());
         }
 
         let stdout_path = self.stdout_path(test, output_dir);
@@ -281,15 +281,16 @@ impl Scenario {
         };
 
         let measurement_path = self.test_dir(test, output_dir).join("measurement.csv");
+        let lg_env = LgEnv::new(metrics, placement, &measurement_path);
 
         let mut cmd = Command::new(&command[0]);
         cmd.args(&command[1..])
             .stdout(Stdio::from(stdout_file))
             .stderr(Stdio::piped())
             .stdin(stdin_config);
+        lg_env.apply(&mut cmd);
 
-        cmd.env("LG_OUTPUT", &measurement_path);
-
+        let affinity = placement.affinity.clone();
         unsafe {
             cmd.pre_exec(move || {
                 if let Some(ref cpus) = affinity {
@@ -310,13 +311,13 @@ impl Scenario {
                     })?;
                 }
 
-                if let Some(niceness_value) = niceness {
-                    if libc::setpriority(libc::PRIO_PROCESS, 0, niceness_value) != 0 {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::Other,
-                            "Failed to set process priority",
-                        ));
-                    }
+                if let Some(niceness_value) = niceness
+                    && libc::setpriority(libc::PRIO_PROCESS, 0, niceness_value) != 0
+                {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        "Failed to set process priority",
+                    ));
                 }
 
                 Ok(())
@@ -325,7 +326,7 @@ impl Scenario {
 
         Ok(PreparedCommand {
             command: cmd,
-            metrics: metrics.to_string(),
+            lg_env,
             measurement_path,
             mode,
         })
@@ -408,15 +409,14 @@ impl Scenario {
 
         let fingerprint = self.build_fingerprint(test);
         let stamp_path = self.build_stamp_path(test, output_dir);
-        if stamp_path.exists() {
-            if let Ok(saved) = fs::read_to_string(&stamp_path) {
-                if saved == fingerprint {
-                    return Ok(ScenarioResult::success_with(
-                        "Reusing Build Cache".to_string(),
-                        String::new(),
-                    ));
-                }
-            }
+        if stamp_path.exists()
+            && let Ok(saved) = fs::read_to_string(&stamp_path)
+            && saved == fingerprint
+        {
+            return Ok(ScenarioResult::success_with(
+                "Reusing Build Cache".to_string(),
+                String::new(),
+            ));
         }
 
         let source_path = self.source_path(output_dir);
@@ -674,3 +674,4 @@ path = "main.rs"
         Ok(())
     }
 }
+

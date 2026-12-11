@@ -10,7 +10,7 @@ code: |
 
     #[link(name = "green")]
     unsafe extern "C" {
-        fn measure_start(metrics: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+        fn measure_start() -> *mut std::ffi::c_void;
         fn measure_stop(context: *mut std::ffi::c_void);
     }
 
@@ -26,17 +26,16 @@ code: |
 
     fn main() {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        if args.len() < 3 {
-            eprintln!("Usage: <program> <m> <internal_runs> <metrics>");
+        if args.len() < 2 {
+            eprintln!("Usage: <program> <m> <internal_runs>");
             std::process::exit(1);
         }
 
         let m: i32 = args[0].parse().expect("Invalid integer");
         let internal_runs: usize = args[1].parse().expect("Invalid integer");
-        let metrics = CString::new(args[2].as_str()).expect("Invalid metrics string");
 
         for _ in 0..internal_runs {
-            let context = unsafe { measure_start(metrics.as_ptr()) };
+            let context = unsafe { measure_start() };
             run_benchmark(m);
             unsafe { measure_stop(context) };
         }

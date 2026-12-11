@@ -1,8 +1,7 @@
 use base64::Engine;
 use green::measurements::{self, MeasurementContext};
-use serde::{de, Deserialize, Deserializer, Serializer};
+use serde::{Deserialize, Deserializer, Serializer, de};
 use serde_yaml_ng::Value;
-use std::ffi::CString;
 
 pub fn java_cp() -> String {
     std::env::var("CLASSPATH").unwrap_or_default()
@@ -55,13 +54,14 @@ where
     }
 }
 
+/// Process-mode measurement guard. Configuration is read by libgreen from the
+/// `LG_*` environment variables at `start`.
 pub struct Measurement(*mut MeasurementContext);
 
 impl Measurement {
-    pub fn start(metrics: &str) -> Self {
-        let c = CString::new(metrics).expect("metrics string contains null byte");
-        let ptr = measurements::measure_start(c.as_ptr());
-        Self(ptr)
+    pub fn start() -> Option<Self> {
+        let ptr = measurements::measure_start();
+        if ptr.is_null() { None } else { Some(Self(ptr)) }
     }
 }
 
@@ -72,4 +72,3 @@ impl Drop for Measurement {
         }
     }
 }
-
